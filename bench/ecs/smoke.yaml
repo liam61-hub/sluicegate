@@ -1,0 +1,209 @@
+# ECS / 原生 Linux 功能冒烟配置（配合 bench/ecs/run-smoke.sh 使用）
+#
+# 不用于压测：本机若是 2 vCPU / 1 物理核（如阿里云 ecs.c6.large），
+# bench/case.sh 要求的「server 与 wrk 绑到不相交的核」无法满足，
+# 性能门禁不可判定。
+#
+# 路径占位符 __ROOT__ 由 run-smoke.sh 替换成实际根目录。
+
+worker_threads: 4
+worker_connections: 65535
+
+log:
+  access: __ROOT__/logs/access.log
+  error: __ROOT__/logs/error.log
+  format: '$request_id $remote_addr $request $status $request_time'
+
+http:
+  keepalive_timeout: 300s
+  client_header_size: 8k
+  client_max_body_size: 1m
+  gzip:
+    enabled: true
+    min_length: 1024
+    types: [text/html, text/css, application/json]
+  proxy_cache:
+    - name: smoke_cache
+      path: __ROOT__/cache
+      max_size: 10m
+      inactive: 10m
+
+servers:
+  # ---------- 主力明文 server：覆盖静态 / 限流 / 反代 / WS / 缓存 ----------
+  - listen: ["127.0.0.1:19100"]
+    server_name: smoke.local
+    locations:
+      - path: /status
+        stub_status: true
+
+      - path: /health
+        return: { status: 200, body: "ok" }
+
+      # rewrite：/old/x -> /x，跳转后从 rewrite 阶段重来
+      - path: /old/
+        rewrite:
+          - pattern: "^/old/(.*)$"
+            replacement: "/$1"
+
+      # limit_req：rate=2r/s, burst=1 → 首个 200、紧随的 503、2s 后恢复
+      - path: /limited/
+        limit_req: { rate: 2, burst: 1 }
+        static: { root: __ROOT__/root }
+
+      # limit_conn：单 IP 并发上限 2，后端故意慢 1s
+      - path: /conn/
+        limit_conn: 2
+        proxy:
+          upstream: slow_backend
+          read_timeout: 10s
+
+      # 上游全不可用 → 502（不得挂起）
+      # error_page：502 兜底到 /health —— 客户端仍看到 502，body 换成兜底页。
+      - path: /dead/
+        error_page:
+          502: "/health"
+        proxy:
+          upstream: dead_backend
+          connect_timeout: 2s
+          retries: 1
+
+      # allow / deny：首条匹配优先。冒烟从本机发起 → 命中 deny → 403。
+      - path: /denied/
+        access:
+          - deny 127.0.0.0/8
+          - allow all
+        static: { root: __ROOT__/root }
+
+      # 反代 HTTP/1.1
+      - path: /api/
+        proxy:
+          upstream: smoke_backend
+          connect_timeout: 3s
+          read_timeout: 10s
+          retries: 1
+
+      # proxy_cache：改后端内容后仍回旧内容即命中
+      - path: /cached/
+        proxy:
+          upstream: smoke_backend
+          cache: smoke_cache
+          retries: 1
+
+      # 反代 h2c（明文 prior knowledge）：上游用 bench/ecs/h2c_upstream.py
+      - path: /api2/
+        proxy:
+          upstream: h2c_backend
+          http_version: 2
+          connect_timeout: 3s
+          read_timeout: 10s
+
+      # 到上游的 h2 over TLS（ALPN）：把本进程自己的 TLS+h2 监听（19101）
+      # 当上游用，自签证书故 verify: false（同 nginx proxy_ssl_verify off 缺省）。
+      - path: /api3/
+        proxy:
+          upstream: tls_backend
+          http_version: 2
+          ssl:
+            verify: false
+          connect_timeout: 3s
+          read_timeout: 10s
+
+      # WebSocket 零配置升级透传：上游用 bench/ecs/backends.py <port> ws
+      - path: /ws/
+        proxy:
+          upstream: ws_backend
+          read_timeout: 10s
+
+      # try_files 末项 =404：命中即服务，缺失则直接 404（不兜底）
+      - path: /spa404/
+        static: { root: __ROOT__/root }
+        try_files: ["$uri", "=404"]
+
+      - path: /
+        static:
+          root: __ROOT__/root
+          autoindex: true
+          index: [index.html]
+          open_file_cache: { max: 256, valid: 60s, inactive: 5m, min_uses: 1 }
+
+  # ---------- SPA 兜底：深链接全部落空后回 index.html ----------
+  - listen: ["127.0.0.1:19102"]
+    server_name: spa.local
+    locations:
+      - path: /
+        static:
+          root: __ROOT__/spa
+          open_file_cache: { max: 256, valid: 60s }
+        try_files: ["$uri", "$uri/", "/index.html"]
+
+  # ---------- 命名 location 兜底：静态未命中 → @spa_api（反代）----------
+  # 这是 SPA + 后端同域的生产用法：存在的文件走静态，其余全部交给反代。
+  - listen: ["127.0.0.1:19104"]
+    server_name: spaapi.local
+    locations:
+      - path: /
+        static:
+          root: __ROOT__/spa
+        try_files: ["$uri", "$uri/", "@spa_api"]
+      - path: "@spa_api"
+        proxy:
+          upstream: smoke_backend
+          connect_timeout: 3s
+          read_timeout: 10s
+
+  # ---------- 反代后端（同时被 /api/ 与 /cached/ 复用）----------
+  - listen: ["127.0.0.1:19103"]
+    server_name: backend.local
+    locations:
+      - path: /
+        static: { root: __ROOT__/backend }
+
+  # ---------- TLS + HTTP/2（ALPN 协商）----------
+  - listen: ["127.0.0.1:19101"]
+    server_name: smoke.h2.local
+    http2: true
+    tls:
+      cert: __ROOT__/certs/server.crt
+      key: __ROOT__/certs/server.key
+    locations:
+      - path: /health
+        return: { status: 200, body: "h2-ok" }
+      # 供 /api3/ 当上游用：走本进程自己的 TLS+h2 监听，验证 ALPN 上游链路。
+      - path: /api3/
+        return: { status: 200, body: "h2-tls-ok" }
+      - path: /
+        static: { root: __ROOT__/root }
+
+upstreams:
+  smoke_backend:
+    strategy: round_robin
+    servers:
+      - addr: 127.0.0.1:19103
+        max_fails: 0
+  dead_backend:
+    strategy: round_robin
+    servers:
+      - addr: 127.0.0.1:19199
+        max_fails: 2
+        fail_timeout: 5s
+  h2c_backend:
+    strategy: round_robin
+    servers:
+      - addr: 127.0.0.1:19200
+        max_fails: 0
+  ws_backend:
+    strategy: round_robin
+    servers:
+      - addr: 127.0.0.1:19201
+        max_fails: 0
+  # 到上游的 h2 over TLS：指向本进程自己的 TLS+h2 监听（自签证书）。
+  tls_backend:
+    strategy: round_robin
+    servers:
+      - addr: 127.0.0.1:19101
+        max_fails: 0
+  slow_backend:
+    strategy: round_robin
+    servers:
+      - addr: 127.0.0.1:19202
+        max_fails: 0

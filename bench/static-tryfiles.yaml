@@ -1,0 +1,19 @@
+worker_threads: 4
+worker_connections: 65535
+http:
+  keepalive_timeout: 65s
+servers:
+  - listen: ["127.0.0.1:19085"]
+    locations:
+      - path: /
+        static:
+          root: /dev/shm/ngrs-bench
+          # A/B 对照 bench/static-ofc.yaml：唯一差别是本 location 多了 try_files。
+          # `$uri` 单候选且必然命中（等价 Pass），用来量出「候选探测的每次
+          # stat」在 open_file_cache 命中路径上要多付多少。
+          open_file_cache:
+            max: 1000
+            valid: 60s
+            inactive: 5m
+            min_uses: 1
+        try_files: ["$uri"]

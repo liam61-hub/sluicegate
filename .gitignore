@@ -1,0 +1,20 @@
+/target
+**/*.rs.bk
+Cargo.lock.orig
+.DS_Store
+
+# 覆盖全局 ~/.gitignore_global 中的 `docs` / `CLAUDE.md` / `.claude` 忽略规则，纳入项目文档与生成的 AI 指引/运行时
+!docs/
+!docs/**
+!CLAUDE.md
+!.claude/
+!.claude/**
+.claude/settings.local.json
+
+# 工具本地配置
+.shenlan/
+.codegraph/
+
+# 压测一次性脚本（已应用过的补丁脚本、临时诊断脚本），不入库
+bench/_*
+bench/patch_*.py

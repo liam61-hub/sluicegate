@@ -1,0 +1,42 @@
+name: 功能建议
+description: 希望支持某个 nginx 指令，或改进现有行为
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提需求时请尽量说明「对应的 nginx 指令是什么」以及「不用它会怎样」——
+        本项目对标 nginx，能对齐既有指令语义的提案最容易落地。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的场景
+      description: 现在做这件事有多麻烦？
+      placeholder: 我想把 A 服务的 10% 流量导到新版本，现在只能 ...
+    validations:
+      required: true
+  - type: input
+    id: nginx
+    attributes:
+      label: 对应的 nginx 指令（若有）
+      placeholder: proxy_next_upstream_tries
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的配置写法
+      description: 用 YAML 写个例子最直观
+      render: yaml
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+      description: 现有能力能否绕过去？绕不过去的具体原因是什么
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 影响面（可多选）
+      options:
+        - label: 新增配置项（会写进 README 的「与 nginx 的差异」表）
+        - label: 改变现有行为（可能影响已有部署）
+        - label: 涉及热路径（连接 / 请求处理）

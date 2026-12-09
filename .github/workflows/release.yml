@@ -1,0 +1,122 @@
+name: Release
+
+# R10：发布流水线。打 `v*` tag 触发：
+#   - 双架构二进制（x86_64 / aarch64 Linux）+ tar.gz + sha256
+#   - ghcr.io 镜像（tag 与 latest）
+#   - GitHub Release，正文从 CHANGELOG.md 对应小节提取
+#
+# ⚠️ 该工作流**尚未在真实仓库跑过**（首次 push 后才会第一次触发）。
+# 首次打 tag 前请先在仓库设置里确认：Actions 允许创建 Release、允许推送 ghcr.io 包。
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # 创建 Release
+  packages: write   # 推送 ghcr.io 镜像
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  binaries:
+    name: 二进制 ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+          - target: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: 准备 aarch64 交叉链接器
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          printf 'CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc\n' >> "$GITHUB_ENV"
+
+      - name: 构建（release + locked）
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: 打包
+        run: |
+          set -eu
+          name="sluicegate-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir -p "dist/$name/conf" "dist/$name/deploy"
+          cp "target/${{ matrix.target }}/release/sluicegate" "dist/$name/"
+          cp README.md LICENSE CHANGELOG.md "dist/$name/"
+          cp conf/sluicegate.yaml "dist/$name/conf/"
+          cp deploy/sluicegate.service deploy/sluicegate.logrotate "dist/$name/deploy/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          ( cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" )
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.gz*
+
+  image:
+    name: ghcr.io 镜像
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 构建并推送
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+            ghcr.io/${{ github.repository }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  release:
+    name: GitHub Release
+    needs: [binaries, image]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 从 CHANGELOG 提取本轮说明
+        run: |
+          set -eu
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { found = 1; next }
+                               found && /^## / { exit }
+                               found' CHANGELOG.md > notes.md || true
+          if [ ! -s notes.md ]; then
+            echo "本次发布说明见 CHANGELOG.md（未找到 \`$VERSION\` 小节）。" > notes.md
+          fi
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.tar.gz*
+          body_path: notes.md
+          generate_release_notes: false

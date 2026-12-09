@@ -1,0 +1,71 @@
+name: Bug 报告
+description: 行为与 nginx 不一致、进程崩溃，或配置没生效
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先确认：
+
+        - 用的是最新版本（`sluicegate --version`）
+        - 配置能被正常加载（启动失败时会打印 `servers[i].locations[j]` 定位信息）
+        - 已经在 README 的「与 nginx 的差异」表里找过一遍
+
+        **安全漏洞请走 [SECURITY.md](https://github.com/liam61-hub/sluicegate/blob/main/SECURITY.md)，
+        不要开公开 issue。**
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: "`sluicegate --version` 的输出，或 commit 号"
+      placeholder: sluicegate 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 运行平台
+      options:
+        - Linux
+        - macOS
+        - Docker
+        - 其它（在下方说明）
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: 相关配置
+      description: 只贴出与问题相关的 location / upstream 片段，注意去掉域名与证书路径
+      render: yaml
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 越具体越好，包括请求命令与请求头
+      placeholder: |
+        1. 用以下配置启动 sluicegate -c ./test.yaml
+        2. curl -i http://127.0.0.1:8080/xxx
+        3. 观察到 ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      description: 若在对比 nginx，请写明 nginx 版本与它的实际行为
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 状态码 / 响应头 / 日志（访问日志与 error 日志相关行）
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已搜索过现有 issue，确认没有重复
+          required: true

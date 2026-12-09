@@ -1,0 +1,10 @@
+worker_threads: 4
+worker_connections: 65535
+http:
+  keepalive_timeout: 65s
+servers:
+  - listen: ["127.0.0.1:19082"]
+    locations:
+      - path: /
+        static:
+          root: /dev/shm/ngrs-bench

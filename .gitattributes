@@ -1,0 +1,10 @@
+# 公开快照版：内部目录的 export-ignore 规则与说明已移除（本仓无内部目录）。
+# 统一行尾：仓库内一律 LF（Rust / shell / YAML 混排，CRLF 会让
+# bench/*.sh 在 Linux 上因 \r 报「$'\r': command not found」）。
+* text=auto eol=lf
+
+# 二进制资源不做行尾转换。
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary

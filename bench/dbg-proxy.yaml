@@ -1,0 +1,24 @@
+# 临时诊断配置：反代 + access log + stub_status
+worker_threads: 8
+worker_connections: 65535
+log:
+  access: /tmp/dbg-access.log
+  error: /tmp/dbg-error.log
+  format: '$remote_addr $request $status $request_time'
+http:
+  keepalive_timeout: 65s
+servers:
+  - listen: ["127.0.0.1:19091"]
+    locations:
+      - path: /status
+        stub_status: true
+      - path: /
+        proxy:
+          upstream: bench_backend
+          timeout: 30s
+upstreams:
+  bench_backend:
+    strategy: round_robin
+    servers:
+      - addr: 127.0.0.1:19080
+        max_fails: 0

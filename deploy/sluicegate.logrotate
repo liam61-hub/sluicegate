@@ -1,0 +1,19 @@
+# sluicegate 日志轮转示例：放到 /etc/logrotate.d/sluicegate
+#
+# access.log 与 error.log 轮转后统一发 SIGUSR1，进程重开文件
+# （不丢日志、不截断；error 日志的 tracing 写入器支持热替换句柄）。
+
+/var/log/sluicegate/access.log /var/log/sluicegate/error.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 sluicegate sluicegate
+    sharedscripts
+    postrotate
+        # 进程收到 SIGUSR1 后重开 access + error 日志
+        /usr/bin/pkill -USR1 -x sluicegate 2>/dev/null || true
+    endscript
+}

@@ -1,0 +1,18 @@
+worker_threads: 4
+worker_connections: 65535
+http:
+  keepalive_timeout: 65s
+servers:
+  - listen: ["127.0.0.1:19086"]
+    locations:
+      - path: /
+        static:
+          root: /dev/shm/ngrs-bench
+          open_file_cache:
+            max: 1000
+            valid: 60s
+            inactive: 5m
+            min_uses: 1
+        # SPA 场景：深链接全部落空，最后才兜底到 /index.html。
+        # 探测开销的**最坏情况**（每请求都要为缺失候选付 stat）。
+        try_files: ["$uri", "$uri/", "/index.html"]

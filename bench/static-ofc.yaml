@@ -1,0 +1,16 @@
+worker_threads: 4
+worker_connections: 65535
+http:
+  keepalive_timeout: 65s
+servers:
+  - listen: ["127.0.0.1:19084"]
+    locations:
+      - path: /
+        static:
+          root: /dev/shm/ngrs-bench
+          # A/B 对照 bench/static-tmpfs.yaml：唯一差别是打开文件句柄缓存。
+          open_file_cache:
+            max: 1000
+            valid: 60s
+            inactive: 5m
+            min_uses: 1

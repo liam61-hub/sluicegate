@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: build + test (Linux, stable)
+    # 本实现依赖 Unix 专有 API（std::os::fd / tokio::signal::unix / sendfile），
+    # Linux 与 macOS 均可编译（sendfile 在 src/platform/sendfile.rs 有 linux/macos 双实现）。
+    # 门禁固定跑 Linux：发布前还要求「内存斜率回归」（读 /proc）与「真机冒烟」
+    # （依赖 ss / netstat / /proc/net/tcp），这两项只能在 Linux 上做。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 格式检查
+        run: cargo fmt --all -- --check
+
+      - name: 构建（目标：零告警）
+        run: cargo build --locked --all-targets
+
+      - name: 测试
+        run: cargo test --locked
+
+      - name: clippy
+        # 阻断式门禁：`-D warnings` 要求零告警。2026-12-09 清完全部 31 处 lint
+        # （13 类），macOS 与 Linux 均可在本地复现同一结果。
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  msrv:
+    # R5：MSRV 矩阵。`Cargo.toml` 声明 rust-version = "1.85"（edition 2024 的下限），
+    # 这里用同一个版本独立跑一遍构建 + 全量测试，防止不小心用了更新的 API。
+    name: MSRV 1.85
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.85"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv-1.85
+
+      - name: MSRV 构建
+        run: cargo build --locked --all-targets
+
+      - name: MSRV 测试
+        run: cargo test --locked
+
+  docker:
+    # R6：镜像构建纳入门禁。Dockerfile 内是 `cargo build --release --locked`
+    # 的多阶段构建，能同时验证「发布配置能编过」与「运行镜像自洽」。
+    name: docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: 构建运行镜像（不推送）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: sluicegate:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

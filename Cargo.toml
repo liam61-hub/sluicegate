@@ -1,0 +1,64 @@
+[package]
+name = "sluicegate"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "高性能反向代理 / 静态文件服务器（对标 nginx 的 Rust 实现）"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/liam61-hub/sluicegate"
+homepage = "https://github.com/liam61-hub/sluicegate"
+authors = ["liam61-hub"]
+keywords = ["nginx", "reverse-proxy", "http", "static-files", "gateway"]
+categories = ["web-programming::http-server", "command-line-utilities"]
+# 打包（`cargo package` / crates.io）排除项。
+#
+# ⚠️ `.gitattributes` 的 `export-ignore` **只管 `git archive`**，管不到
+# `cargo package`；不在这里显式列出，`.agents/`、`.claude/`、`.ai-standards/`
+# 会随 crate 一起公开。发布前用 `cargo package --list` 复核。
+exclude = [
+    ".agents/**",
+    ".claude/**",
+    ".codex/**",
+    ".ai-standards/**",
+    ".github/**",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "docs/**",
+    "bench/**",
+    "scripts/**",
+]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "fs", "signal"] }
+arc-swap = "1"
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+httparse = "1"
+libc = "0.2"
+httpdate = "1"
+flate2 = "1"
+regex = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls-pemfile = "2"
+h2 = "0.4"
+http = "1"
+bytes = "1"
+base64 = "0.22"
+# 仅用于监听 socket 的选项（IPV6_V6ONLY / SO_REUSEADDR）：tokio 的 TcpSocket
+# 不暴露 v6only，而双栈监听必须显式设置。该 crate 本来就在 tokio 的依赖树里。
+socket2 = "0.6"
+
+[dev-dependencies]
+libc = "0.2"
+rcgen = "0.13"
+
+# 发布构建：面向单二进制部署，优先运行时性能与体积。
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

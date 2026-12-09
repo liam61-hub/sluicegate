@@ -1,0 +1,196 @@
+# sluicegate 示例配置（M3）
+# 用法: sluicegate -c conf/sluicegate.yaml
+# 然后: curl http://127.0.0.1:8080/            # 静态文件
+#       curl http://127.0.0.1:8080/api/foo     # 反向代理到 backend_api
+#       curl http://127.0.0.1:8080/status      # 运行时指标
+#       curl -H "Accept-Encoding: gzip" ...    # gzip 压缩
+
+worker_threads: 4
+worker_connections: 10240
+
+log:
+  access: /var/log/sluicegate/access.log
+  error: /var/log/sluicegate/error.log
+  # `$request_id`：客户端 `X-Request-ID`（合法时保留）或网关生成，同时回写响应头。
+  format: '$request_id $remote_addr $request $status $request_time'
+
+http:
+  # 客户端超时与请求头上限（对标 nginx 同名指令；缺省值即 nginx 缺省）。
+  keepalive_timeout: 65s        # keep-alive 空闲等待首字节上限，缺省 75s
+  client_header_timeout: 30s    # 整段请求头读完上限，超时回 408，缺省 60s
+  client_body_timeout: 30s      # 单次读 body 无进展上限，缺省 60s
+  send_timeout: 60s             # 单次写响应无进展上限，缺省 60s
+  client_header_size: 32k       # 请求头累计上限，超限回 431，缺省 32k
+  shutdown_timeout: 10s         # SIGTERM 后等待在途连接排空的上限，缺省 10s
+  # 请求体上限（对标 nginx `client_max_body_size`）：缺省 1m，`0` 表示不限制。
+  # 超限时 HTTP/1.x 回 413 并关闭连接；HTTP/2 回 413 并结束该 stream。
+  client_max_body_size: 8m
+  gzip:
+    enabled: true
+    min_length: 1024
+    types: [text/html, text/css, application/json]
+  # proxy_cache 缓存区示例（对标 nginx proxy_cache_path）。
+  # - name: api_cache              # zone 名，location 的 proxy.cache 引用
+  #   path: /var/cache/sluicegate   # 缓存目录（自动创建）
+  #   max_size: 100m               # 磁盘上限，超出按最近访问 LRU 淘汰
+  #   inactive: 60m                # 未访问多久后失效（缺省 10m）
+
+servers:
+  - listen: ["0.0.0.0:8080", "[::]:8080"]
+    server_name: example.com
+    locations:
+      - path: /                    # 前缀匹配
+        static:
+          root: /var/www/html
+          index: [index.html, index.htm]
+          autoindex: true
+          # expires: 1h              # 输出 Cache-Control: public, max-age=3600
+          # disable_symlinks: false  # 拒绝经符号链接逃出 root（缺省 false，同 nginx）
+          # 文件句柄缓存（对标 nginx `open_file_cache`）：`valid` 窗口内命中
+          # 不再 `open()`，静态热路径只剩一次内存查表。缺省关闭（max: 0 关闭）。
+          # 发布新版本请用「写临时文件 + rename」：valid 窗口内仍会服务旧 inode。
+          # open_file_cache:
+          #   max: 1000        # 条目上限，超出按 LRU 淘汰
+          #   valid: 60s      # 窗口内不做 stat（长度/ETag 为打开时快照）
+          #   inactive: 20s   # 多久未被访问即淘汰
+          #   min_uses: 1     # 访问达标才保留句柄
+          #   errors: false   # 是否缓存打开失败（负缓存）
+      - path: /api/                 # 前缀匹配（反代）
+        proxy:
+          upstream: backend_api
+          # 代理超时三件套（对标 nginx proxy_*_timeout，缺省均 60s）。
+          # read/send 是「单次读写无进展」的超时，持续有数据的大响应不受影响。
+          connect_timeout: 5s
+          read_timeout: 30s
+          send_timeout: 30s
+          retries: 1                # 失败重试次数（仅幂等方法/池化死连接）
+          # 响应体内存缓冲上限：超过后溢写临时文件（sendfile 送出），
+          # 避免「一次大文件下载 = 一份大内存」把网关打爆。缺省 1m。
+          max_buffer_size: 1m
+          # 到上游的 HTTP 版本：1（缺省，HTTP/1.1 keep-alive）或 2（h2c，
+          # 明文 prior-knowledge，一条连接多路复用）。选 2 时上游须支持
+          # 明文 h2；不支持 WebSocket 升级（会回 502）。
+          # http_version: 2
+          # 到上游走 TLS（对标 nginx `proxy_ssl_*`）。目前**仅支持与
+          # `http_version: 2` 一起用**：建连后按 ALPN 协商 h2，跑在加密流上。
+          # `verify` 缺省 false（同 nginx `proxy_ssl_verify off`）——内网上游
+          # 普遍是自签证书；开启校验必须同时给出 `trusted_certificate`。
+          # ssl:
+          #   verify: false
+          #   server_name: internal.api               # SNI / 证书主机名，缺省取 upstream 的 host
+          #   trusted_certificate: /etc/sluicegate/ca.pem
+          # 响应体硬上限：超过直接中断回源并回 502；缺省 0 表示不限制。
+          # max_response_size: 100m
+          # cache: api_cache        # 启用 proxy_cache（需 http.proxy_cache 定义 zone）
+          # cache_credentials: false  # 是否缓存带 Cookie/Authorization 的请求（默认 false）
+          # cache_valid:            # 状态码 → 有效期；缺省缓存 200/301/302（永久）
+          #   "200": 10m
+          #   "404": 1m
+      # 注：WebSocket 升级零配置开启（对标 nginx 1.3.13+）——客户端带
+      # `Upgrade: websocket` 头命中反代 location 即透传握手并建立双向隧道。
+      - path: /health               # return 直接响应
+        return:
+          status: 200
+          body: "ok"
+      # try_files：按序探测候选（相对同 location 的 static.root），命中即
+      # 内部跳转；最后一项是兜底——`/index.html` 无条件跳过去（找不到再 404），
+      # `=404` 直接返回状态码。无尾斜杠候选只认普通文件，目录要写 `$uri/`。
+      # 内部跳转后会从 rewrite 阶段重来，成环超 10 次回 500。
+      # 探测会复用该 location 的 open_file_cache（若启用）：命中路径稳态零系统调用。
+      # - path: /app/
+      #   static:
+      #     root: /var/www/spa
+      #     open_file_cache: { max: 1000, valid: 60s }
+      #   try_files: ["$uri", "$uri/", "/index.html"]
+      - path: /status               # stub_status：运行时指标（对标 nginx）
+        stub_status: true
+        # Prometheus 抓取：GET /status?format=prometheus
+        # （或 Accept: text/plain; version=0.0.4，抓取端自动协商）
+      - path: /old/                 # rewrite 内部重写
+        rewrite:
+          - pattern: "^/old/(.*)$"
+            replacement: "/$1"
+      # - path: /limited/           # 限流示例（rate=10r/s，突发 5）
+      #   # limit_req / limit_conn 均按客户端 IP 分桶（对标 nginx
+      #   # limit_req_zone $binary_remote_addr）；超限回 503。
+      #   limit_req:
+      #     rate: 10
+      #     burst: 5
+      #   limit_conn: 100            # 单 IP 并发上限
+      #   static:
+      #     root: /var/www/html
+
+      # access：allow / deny 访问控制（对标 nginx 同名指令）。
+      # **按书写顺序求值，首条匹配即生效**；全不命中则放行（隐式 allow all）。
+      # 命中 deny 回 403（与「文件不存在」的 404 区分开）。
+      # - path: /admin/
+      #   access:
+      #     - allow 10.1.2.0/24      # 办公网放行（写在宽 deny 之前才有效）
+      #     - deny 10.0.0.0/8        # 其余内网拒绝
+      #     - allow all
+      #   static: { root: /var/www/admin }
+
+      # error_page：状态码 → 兜底页 / 命名 location（对标 nginx 同名指令）。
+      # 缺省**保留原始错误码**（`502` 兜底后客户端仍看到 502，只是 body 变了）；
+      # `=200 /ok.html` 强制状态码；单独 `=` 沿用兜底请求实际产出的状态码。
+      # - path: /api/
+      #   error_page:
+      #     502: "@fallback"         # 上游全挂时兜底到另一个 upstream
+      #     404: "/404.html"         # 缺省口径：仍是 404 + 自定义页
+      #   proxy: { upstream: backend_api }
+      # 命名 location 需在同 server 内定义，且只能被内部跳转命中：
+      # - path: "@fallback"
+      #   proxy: { upstream: backup_api }
+
+  # TLS 终止示例：配了 `tls` 后，该 server 的全部 listen 走 HTTPS。
+  # 证书热加载由 SIGHUP 热重载承接（reload 时重建 acceptor）。
+  # - listen: ["0.0.0.0:8443"]
+  #   server_name: secure.example.com
+  #   http2: true                    # 经 TLS ALPN 协商 h2（缺省 false）
+  #   tls:
+  #     cert: /etc/sluicegate/certs/server.crt
+  #     key: /etc/sluicegate/certs/server.key
+  #   locations:
+  #     - path: /
+  #       static:
+  #         root: /var/www/html
+  #         index: [index.html]
+
+  # SNI 多证书示例：多个 server 共享同一 listen 地址，按 SNI 选证书并路由。
+  # 首个 server 作为默认（无 SNI / 未命中时回退）；各 server 需配 `server_name`
+  # 且互不相同，且全部走 TLS。
+  # - listen: ["0.0.0.0:8443"]
+  #   server_name: a.example.com
+  #   tls: { cert: /etc/sluicegate/certs/a.crt, key: /etc/sluicegate/certs/a.key }
+  #   locations:
+  #     - path: /
+  #       static: { root: /var/www/a, index: [index.html] }
+  # - listen: ["0.0.0.0:8443"]
+  #   server_name: b.example.com
+  #   tls: { cert: /etc/sluicegate/certs/b.crt, key: /etc/sluicegate/certs/b.key }
+  #   locations:
+  #     - path: /
+  #       static: { root: /var/www/b, index: [index.html] }
+
+upstreams:
+  backend_api:
+    strategy: least_conn           # round_robin | weighted | least_conn | ip_hash
+    servers:
+      - addr: 127.0.0.1:8080
+        weight: 3
+        max_fails: 3
+        fail_timeout: 10s
+      - addr: 127.0.0.1:8081
+        weight: 1
+
+  # 动态 DNS：配置 resolve_interval 后，带域名的后端（非 IP 字面量）会按
+  # 间隔周期性重新解析（系统解析器），原子替换运行时后端列表；多 A 记录
+  # 全部纳入负载均衡，同地址后端保留失败计数/摘除状态，解析失败沿用旧列表。
+  # 对标 nginx `resolver` 动态解析场景。
+  # backend_dns:
+  #   strategy: round_robin
+  #   resolve_interval: 30s
+  #   servers:
+  #     - addr: api.example.com:8080
+  #       max_fails: 3
+  #       fail_timeout: 10s

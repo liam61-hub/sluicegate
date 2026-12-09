@@ -1,0 +1,19 @@
+# 压测用配置：反向代理（反代 QPS 门禁用）
+# 后端复用另一个 sluicegate 静态实例（:19080），避免后端成为瓶颈。
+worker_threads: 4
+worker_connections: 65535
+http:
+  keepalive_timeout: 65s
+servers:
+  - listen: ["127.0.0.1:19081"]
+    locations:
+      - path: /
+        proxy:
+          upstream: bench_backend
+          timeout: 30s
+upstreams:
+  bench_backend:
+    strategy: round_robin
+    servers:
+      - addr: 127.0.0.1:19080
+        max_fails: 0

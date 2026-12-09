@@ -1,0 +1,57 @@
+[Unit]
+Description=sluicegate — 高性能反向代理 / 静态文件服务器
+Documentation=https://github.com/liam61-hub/sluicegate
+# 需要网络就绪再监听域名后端（被动检查不需要，但动态 DNS 解析需要）。
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sluicegate
+Group=sluicegate
+
+ExecStart=/usr/local/bin/sluicegate -c /etc/sluicegate/sluicegate.yaml
+# 热重载：SIGHUP（配置校验失败会保持旧配置继续服务）
+ExecReload=/bin/kill -HUP $MAINPID
+# 优雅退出：进程内收到 SIGTERM 后停止 accept → 排空在途请求
+# （上限由 http.shutdown_timeout 决定，缺省 10s），此处留足余量。
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=2
+
+# 长连接网关的核心参数：fd 上限必须显式抬高，否则默认 1024 会让
+# 目标「10k 并发」直接落空（表现为 accept 后立刻 EMFILE）。
+LimitNOFILE=1048576
+LimitCORE=10
+
+# 非 root 监听 80/443：只授予 CAP_NET_BIND_SERVICE，不给完整 root。
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# --- 加固 ---
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# ProtectSystem=strict 下只有这些目录可写：日志、缓存、静态根、临时响应体。
+# 注意 PrivateTmp=true 时，代理大响应的临时文件落在私有 /tmp 里，属预期。
+ReadWritePaths=/var/log/sluicegate /var/cache/sluicegate /var/www
+
+[Install]
+WantedBy=multi-user.target
