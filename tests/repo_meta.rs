@@ -6,6 +6,11 @@
 
 use std::path::PathBuf;
 
+const READMES: [(&str, &str); 2] = [
+    ("README.md", "README.zh-CN.md"),
+    ("README.zh-CN.md", "README.md"),
+];
+
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -68,21 +73,24 @@ fn issue_forms_have_required_fields() {
 #[test]
 fn readme_community_links_resolve() {
     let root = manifest_dir();
-    let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
-    for target in [
-        "CONTRIBUTING.md",
-        "SECURITY.md",
-        "CODE_OF_CONDUCT.md",
-        "CHANGELOG.md",
-    ] {
-        assert!(
-            readme.contains(&format!("({target})")),
-            "README 应链接 {target}"
-        );
-        assert!(
-            root.join(target).is_file(),
-            "{target} 应存在于仓库根（README 链接可达）"
-        );
+    for (name, other_language) in READMES {
+        let readme = std::fs::read_to_string(root.join(name)).unwrap();
+        for target in [
+            other_language,
+            "CONTRIBUTING.md",
+            "SECURITY.md",
+            "CODE_OF_CONDUCT.md",
+            "CHANGELOG.md",
+        ] {
+            assert!(
+                readme.contains(&format!("({target})")),
+                "{name} 应链接 {target}"
+            );
+            assert!(
+                root.join(target).is_file(),
+                "{target} 应存在于仓库根（{name} 链接可达）"
+            );
+        }
     }
 }
 
@@ -92,8 +100,14 @@ fn readme_community_links_resolve() {
 /// 公开仓库就是一堆死链——这条用例把这种漂移拦在提交前。
 #[test]
 fn readme_relative_links_point_to_existing_files() {
+    for (name, _) in READMES {
+        check_readme_relative_links(name);
+    }
+}
+
+fn check_readme_relative_links(name: &str) {
     let root = manifest_dir();
-    let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+    let readme = std::fs::read_to_string(root.join(name)).unwrap();
     let mut checked = 0;
     let mut rest = readme.as_str();
     while let Some(pos) = rest.find("](") {
@@ -122,9 +136,9 @@ fn readme_relative_links_point_to_existing_files() {
         }
         assert!(
             root.join(path).exists(),
-            "README 链接 `{target}` 指向的文件不存在（公开仓会变成死链）"
+            "{name} 链接 `{target}` 指向的文件不存在（公开仓会变成死链）"
         );
         checked += 1;
     }
-    assert!(checked > 0, "README 应至少有一个相对链接被检查到");
+    assert!(checked > 0, "{name} 应至少有一个相对链接被检查到");
 }

@@ -1,11 +1,15 @@
-# 变更日志
+# Changelog / 变更日志
 
 本文件记录对外可见的变更（新特性、行为变化、破坏性变更）。格式参考
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
-## [0.1.0] - 2026-12-09
+## [0.1.0] — Unreleased / 未发布
 
-首个公开版本。用 Rust 实现的、对标 nginx 的高性能反向代理与静态文件服务器。
+The initial version in the public source tree includes static file serving, HTTP/1.1 and HTTP/2 proxying, WebSocket forwarding, upstream load balancing and health checks, TLS termination, caching, access rules and rate limits, metrics, and graceful reload and shutdown. It also includes sample YAML, a Dockerfile, and systemd and logrotate examples.
+
+See the [English README](README.md#differences-from-nginx) for migration limits, including upstream TLS support and differences in routing and access rules.
+
+以下是首个公开源码版本的功能与限制。
 
 ### 新增
 
@@ -41,7 +45,5 @@
   剩余开销主要来自「每连接一个 tokio 任务」的运行时底线。
 - 到上游的 **HTTP/1.1 over TLS** 未实现（仅 h2 over TLS）。
 - `allow` / `deny` / `error_page` 只支持 **location 级**（nginx 支持 http/server 级）。
-- 明文监听不提供 h2c 升级（仅 TLS ALPN 协商 h2）。
+- 明文监听使用 HTTP/1.1，客户端通过 TLS ALPN 使用 HTTP/2。
 - 未实现 `auth_basic`、`ssi`、`sub_filter`、`proxy_ssl_certificate`（mTLS）等指令。
-
-[0.1.0]: https://github.com/liam61-hub/sluicegate/releases/tag/v0.1.0

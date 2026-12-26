@@ -1,7 +1,28 @@
-# bench —— 压测与诊断脚手架
+# Benchmarks and diagnostics / 压测与诊断
 
-> **前置**：必须在 Linux/WSL 下跑（`wrk`、`taskset`、`prlimit`、`sendfile` 均依赖 Linux）。
-> **先构建**：`cargo build --release`（脚本默认用 `target/release/sluicegate`）。
+[中文指南](#中文指南) · [Project README](../README.md)
+
+Run the benchmarks on Linux or WSL with Bash, Python 3, `curl`, `wrk`, and the Linux `taskset` and `prlimit` tools. Build with `cargo build --release --locked`. The scripts use `target/release/sluicegate` by default.
+
+Use a dedicated test environment. The benchmark scripts can stop other `sluicegate` processes, and the examples write fixtures to shared temporary paths.
+
+To measure the 1 KiB static-file scenario, prepare the file expected by `static-tmpfs.yaml` and run `case.sh` from the repository root.
+
+```sh
+mkdir -p /dev/shm/ngrs-bench
+dd if=/dev/zero of=/dev/shm/ngrs-bench/hello.txt bs=1024 count=1
+bash bench/case.sh bench/static-tmpfs.yaml http://127.0.0.1:19082/hello.txt static-1KiB 10 50
+```
+
+`bash bench/gate.sh all` creates fixtures and runs the static, in-memory, and proxy scenarios. Use separate CPU sets for the load generator and server, verify the file-descriptor limit, and compare medians from repeated runs. Use `ab-compare.sh` for interleaved A/B comparisons and `connmem.py` for the RSS slope per connection. Results from the [historical baseline](RESULTS-2026-11-01.md) describe that specific test environment.
+
+For a functional smoke test on Linux, install `curl`, OpenSSL, Python 3, and its `h2` package (`h2>=3,<4`), then run `bash bench/ecs/run-smoke.sh`. Add `--conn 10000` to include the optional 10,000-connection check.
+
+## 中文指南
+
+> **前置**：使用 Linux 或 WSL，准备 Bash、Python 3、`curl`、`wrk`、`taskset` 和 `prlimit`。
+> **先构建**：`cargo build --release --locked`（脚本默认用 `target/release/sluicegate`）。
+> **运行环境**：使用独立测试环境。压测脚本可能结束机器上已有的 `sluicegate` 进程，示例会向固定临时路径写入测试文件。
 
 ## 一、目录
 
@@ -37,17 +58,21 @@
 | `proxy.yaml` | `:19081` | 反代到 `:19080`（后端也是 sluicegate，避免后端成瓶颈） |
 | `dbg-proxy.yaml` | `:19091` | 反代 + access/error log + `stub_status`，排查用 |
 
-测试文件为 1KB（`run.sh` / `gate.sh` 会自行生成到对应根目录）。
+测试文件为 1 KiB。`gate.sh` 会自动生成文件，单跑 `case.sh` 时请先按示例准备。
 
 ## 三、用法
 
 ```sh
-cargo build --release
+cargo build --release --locked
 
 # 单场景（推荐）：并发 10 / 50 两档，每档预热 3s + 采 10s × 3 取中位数
+mkdir -p /dev/shm/ngrs-bench
+dd if=/dev/zero of=/dev/shm/ngrs-bench/hello.txt bs=1024 count=1
 bash bench/case.sh bench/static-tmpfs.yaml http://127.0.0.1:19082/hello.txt 静态1KB 10 50
 
 # 反代场景：先起后端，再测反代
+mkdir -p /tmp/ngrs-bench
+dd if=/dev/zero of=/tmp/ngrs-bench/hello.txt bs=1024 count=1
 BACKEND=bench/static.yaml bash bench/case.sh bench/proxy.yaml http://127.0.0.1:19081/hello.txt 反代1KB 10 50
 
 # 三类场景一次跑完
@@ -60,7 +85,7 @@ bash bench/gate.sh all
 
 同一配置曾先后测得 3782 / 2308 / 1794 / 535 req/s，**抖 7 倍**。故：
 
-1. 一次只跑**一个**被测进程，跑完 `pkill -x sluicegate` 并确认残留为 0
+1. 一次运行一个场景，确认该场景启动的进程已在结束后退出
 2. 每档先 warmup 3s，再采 10s，重复 3 次取**中位数**
 3. `taskset` 把 server 与 wrk 绑到**不相交**的核
 4. 用 `prlimit --pid` / `/proc/<pid>/limits` 确认 `ulimit -n` 真的生效
@@ -92,7 +117,7 @@ bash bench/gate.sh all
 | `ecs/conn10k.py` | N 条 keep-alive 连接建立 + 全部复用发请求，并测每连接内存（**两点法，只作冒烟用**；要归因请用 `connmem.py`） |
 
 ```sh
-cargo build --release
+cargo build --release --locked
 bash bench/ecs/run-smoke.sh                  # 基础 61 项
 bash bench/ecs/run-smoke.sh --conn 10000     # 额外跑 10k 长连接
 bash bench/ecs/run-smoke.sh --keep           # 保留 /tmp/ngrs-smoke 便于排查

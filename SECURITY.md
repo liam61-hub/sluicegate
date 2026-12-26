@@ -1,19 +1,30 @@
-# 安全策略
+# Security policy
 
-## 报告漏洞
+[简体中文](#安全策略)
+
+## Reporting a vulnerability
+
+Use **Report a vulnerability** under the repository's [Security advisories](https://github.com/liam61-hub/sluicegate/security/advisories) when the button is available. If it is unavailable, open an issue asking for a private contact channel and wait for a maintainer to respond. Keep vulnerability details and reproduction steps in the private report.
+
+Include the affected version, reproduction steps, impact, and any disclosure preferences. We aim to acknowledge reports within 7 days and provide an initial assessment within 14 days. We coordinate the fix and disclosure timeline with the reporter based on severity. Security fixes go into the latest release once published.
+
+## Deployment settings
+
+- For TLS upstreams, enable `proxy.ssl.verify` and provide `trusted_certificate` to verify the server's identity. Verification defaults to `false`.
+- Apply `allow` / `deny` rules on each location that needs them. Restrict access to `stub_status` when metrics are intended for operators.
+- Enable `static.disable_symlinks` when untrusted users can create symlinks under the static root. It defaults to disabled.
+
+## 安全策略
+
+### 报告漏洞
 
 **请不要通过公开 issue 披露安全漏洞。**
 
-请使用 GitHub 的私密披露渠道：
+如果仓库的 [Security advisories](https://github.com/liam61-hub/sluicegate/security/advisories) 页面提供
+**Report a vulnerability**，请从该入口提交。入口不可用时，请在公开 issue 中只说明「需要私密渠道」，
+并等待维护者回复。受影响的版本、复现步骤、影响范围和披露偏好请通过私密渠道提供。
 
-1. 打开本仓库的 **Security** 标签页；
-2. 选择 **Report a vulnerability**（Private vulnerability reporting）；
-3. 在报告里说明：受影响版本、复现步骤、影响面，以及你希望的处置方式。
-
-如果该入口不可用，请新建一个 issue，**只写「需要私密渠道」**并留下联系方式，维护者会主动联系你，
-请不要在 issue 正文里贴出漏洞细节。
-
-## 期望的时间线
+### 期望的时间线
 
 | 阶段 | 期望 |
 |---|---|
@@ -21,11 +32,11 @@
 | 初步判断（是否影响、影响范围） | 14 天内 |
 | 修复与披露 | 按严重程度协商，修复版本发布后在 advisory 中致谢（除非你要求匿名） |
 
-## 支持范围
+### 支持范围
 
-项目处于 `0.x` 阶段，安全修复进入最新发布版本，不维护旧分支。
+项目处于 `0.x` 阶段。有正式发布版本后，安全修复进入最新版本。
 
-## 部署侧须知
+### 部署侧须知
 
 本项目是网关，配置错误本身就会造成暴露面，几处容易踩的点：
 
